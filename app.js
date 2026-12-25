@@ -15,7 +15,8 @@
   };
 
   // I O P K L ; -> E100/E101 ... E10A/E10B
-  // Even = attach to the NEXT vowel; Shift/odd = attach to the PREVIOUS vowel.
+  // Without Shift: even code (onset), assigned to the NEXT vowel.
+  // With Shift: odd code (coda), assigned to the PREVIOUS vowel.
   const markKeys = {
     KeyI: 0xE100,
     KeyO: 0xE102,
@@ -27,141 +28,117 @@
 
   const isTone = code => code >= 0xE000 && code <= 0xE005;
   const isMark = code => code >= 0xE100 && code <= 0xE10B;
-  const isForwardMark = code => isMark(code) && code % 2 === 0;
+  const isOnsetMark = code => isMark(code) && code % 2 === 0;
   const charOf = code => String.fromCharCode(code);
 
-  function getCaretOffset() {
-    const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) return editor.textContent.length;
-    const range = selection.getRangeAt(0);
-    if (!editor.contains(range.startContainer) && range.startContainer !== editor) {
-      return editor.textContent.length;
-    }
-    const before = range.cloneRange();
-    before.selectNodeContents(editor);
-    before.setEnd(range.startContainer, range.startOffset);
-    return before.toString().length;
-  }
-
-  function getSelectionOffsets() {
-    const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) {
-      const end = editor.textContent.length;
+  function selectionOffsets() {
+    const sel = window.getSelection();
+    const end = editor.textContent.length;
+    if (!sel || !sel.rangeCount) return { start: end, end };
+    const r = sel.getRangeAt(0);
+    if ((!editor.contains(r.startContainer) && r.startContainer !== editor) ||
+        (!editor.contains(r.endContainer) && r.endContainer !== editor)) {
       return { start: end, end };
     }
-    const range = selection.getRangeAt(0);
-    if ((!editor.contains(range.startContainer) && range.startContainer !== editor) ||
-        (!editor.contains(range.endContainer) && range.endContainer !== editor)) {
-      const end = editor.textContent.length;
-      return { start: end, end };
-    }
-    const offsetOf = (node, offset) => {
+    const offset = (node, pos) => {
       const before = document.createRange();
       before.selectNodeContents(editor);
-      before.setEnd(node, offset);
+      before.setEnd(node, pos);
       return before.toString().length;
     };
-    return {
-      start: offsetOf(range.startContainer, range.startOffset),
-      end: offsetOf(range.endContainer, range.endOffset),
-    };
+    return { start: offset(r.startContainer, r.startOffset), end: offset(r.endContainer, r.endOffset) };
   }
 
-  function placeCaret(offset) {
-    const selection = window.getSelection();
+  function setCaret(offset) {
+    const sel = window.getSelection();
     const range = document.createRange();
     const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
     let node;
-    let remaining = Math.max(0, offset);
-
+    let left = Math.max(0, offset);
     while ((node = walker.nextNode())) {
-      if (remaining <= node.textContent.length) {
-        range.setStart(node, remaining);
+      if (left <= node.textContent.length) {
+        range.setStart(node, left);
         range.collapse(true);
-        selection.removeAllRanges();
-        selection.addRange(range);
+        sel.removeAllRanges();
+        sel.addRange(range);
         return;
       }
-      remaining -= node.textContent.length;
+      left -= node.textContent.length;
     }
-
     if (!editor.firstChild) editor.appendChild(document.createTextNode(''));
     range.selectNodeContents(editor);
     range.collapse(false);
-    selection.removeAllRanges();
-    selection.addRange(range);
+    sel.removeAllRanges();
+    sel.addRange(range);
   }
 
-  // Each mark is assigned to ONE vowel:
-  // - even mark: nearest following vowel
-  // - odd mark: nearest preceding vowel
-  // Marks are emitted immediately after their own vowel, regardless of input order.
-  function normalize(raw, caretAfterInsert) {
+  // Pair marks one-to-one with vowels. Each vowel has two independent slots:
+  // one onset (even code, from the left) and one coda (odd code, from the right).
+  // An onset mark skips vowels that already have an onset; a coda mark skips
+  // vowels that already have a coda. Unpaired marks remain in their typed position.
+  function normalize(raw, rawCaret) {
     const chars = Array.from(raw);
-    const codes = chars.map(ch => ch.charCodeAt(0));
-    const marksForVowel = new Map();
-    const consumedMarks = new Set();
+    const codes = chars.map(ch => ch.codePointAt(0));
+    const onsetFor = new Map();
+    const codaFor = new Map();
+    const consumed = new Set();
 
     for (let i = 0; i < chars.length; i++) {
       const code = codes[i];
       if (!isMark(code)) continue;
 
       let target = -1;
-      if (isForwardMark(code)) {
-        // Find the next vowel. Ordinary text acts as a boundary.
+      if (isOnsetMark(code)) {
         for (let j = i + 1; j < chars.length; j++) {
-          if (isTone(codes[j])) { target = j; break; }
-          if (!isMark(codes[j])) break;
+          if (isTone(codes[j]) && !onsetFor.has(j)) { target = j; break; }
+          if (!isTone(codes[j]) && !isMark(codes[j])) break;
         }
+        if (target !== -1) onsetFor.set(target, i);
       } else {
-        // Find the previous vowel. Ordinary text acts as a boundary.
         for (let j = i - 1; j >= 0; j--) {
-          if (isTone(codes[j])) { target = j; break; }
-          if (!isMark(codes[j])) break;
+          if (isTone(codes[j]) && !codaFor.has(j)) { target = j; break; }
+          if (!isTone(codes[j]) && !isMark(codes[j])) break;
         }
+        if (target !== -1) codaFor.set(target, i);
       }
-
-      if (target !== -1) {
-        if (!marksForVowel.has(target)) marksForVowel.set(target, []);
-        marksForVowel.get(target).push(i);
-        consumedMarks.add(i);
-      }
+      if (target !== -1) consumed.add(i);
     }
 
-    let output = '';
-    let caret = 0;
-    let sourceIndex = 0;
-    const append = (char, originalIndex) => {
-      output += char;
-      if (originalIndex < caretAfterInsert) caret++;
+    let out = '';
+    let outCaret = 0;
+    const append = (ch, sourceIndex) => {
+      out += ch;
+      if (sourceIndex < rawCaret) outCaret++;
     };
 
     for (let i = 0; i < chars.length; i++) {
-      if (consumedMarks.has(i)) continue;
+      if (consumed.has(i)) continue;
       append(chars[i], i);
-      if (isTone(codes[i]) && marksForVowel.has(i)) {
-        for (const markIndex of marksForVowel.get(i)) {
-          output += chars[markIndex];
-          // If the caret was after the mark in the original input, keep it after the cluster.
-          if (markIndex < caretAfterInsert) caret++;
+      if (isTone(codes[i])) {
+        // Required glyph order: vowel, then onset mark, then coda mark.
+        if (onsetFor.has(i)) {
+          const mi = onsetFor.get(i);
+          out += chars[mi];
+          if (mi < rawCaret) outCaret++;
+        }
+        if (codaFor.has(i)) {
+          const mi = codaFor.get(i);
+          out += chars[mi];
+          if (mi < rawCaret) outCaret++;
         }
       }
-      sourceIndex++;
     }
-
-    // If a mark was typed before its vowel, its visual position moves after that vowel.
-    // Keep the caret at least after the completed cluster when it was inside that cluster.
-    return { text: output, caret: Math.min(output.length, caret) };
+    return { text: out, caret: Math.min(out.length, outCaret) };
   }
 
-  function insertCode(code) {
+  function insertText(inserted) {
     editor.focus();
-    const { start, end } = getSelectionOffsets();
-    const text = editor.textContent;
-    const updated = text.slice(0, start) + charOf(code) + text.slice(end);
-    const normalized = normalize(updated, start + 1);
-    editor.textContent = normalized.text;
-    placeCaret(normalized.caret);
+    const { start, end } = selectionOffsets();
+    const raw = editor.textContent;
+    const updated = raw.slice(0, start) + inserted + raw.slice(end);
+    const result = normalize(updated, start + inserted.length);
+    editor.textContent = result.text;
+    setCaret(result.caret);
   }
 
   document.addEventListener('keydown', event => {
@@ -170,24 +147,26 @@
 
     if (Object.prototype.hasOwnProperty.call(toneKeys, event.code)) {
       event.preventDefault();
-      insertCode(toneKeys[event.code]);
+      insertText(charOf(toneKeys[event.code]));
       return;
     }
 
     if (Object.prototype.hasOwnProperty.call(markKeys, event.code)) {
       event.preventDefault();
-      insertCode(markKeys[event.code] + (event.shiftKey ? 1 : 0));
+      // Preserve Shift behavior: Shift selects the odd/coda member of the pair.
+      const code = markKeys[event.code] + (event.shiftKey ? 1 : 0);
+      insertText(charOf(code));
     }
   });
 
   editor.addEventListener('paste', event => {
     event.preventDefault();
     const pasted = (event.clipboardData || window.clipboardData).getData('text');
-    const { start, end } = getSelectionOffsets();
-    const text = editor.textContent;
-    const updated = text.slice(0, start) + pasted + text.slice(end);
-    const normalized = normalize(updated, start + pasted.length);
-    editor.textContent = normalized.text;
-    placeCaret(normalized.caret);
+    const { start, end } = selectionOffsets();
+    const raw = editor.textContent;
+    const updated = raw.slice(0, start) + pasted + raw.slice(end);
+    const result = normalize(updated, start + pasted.length);
+    editor.textContent = result.text;
+    setCaret(result.caret);
   });
 })();
