@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ÎI̬</title>
+  <style>
+    @font-face {
+      font-family: "Ie";
+      src: url("./fonts/Ie.woff2") format("woff2");
+      font-display: swap;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 16px 40px;
+      background: #fff;
+      color: #111;
+      font-family: Arial, sans-serif;
+    }
+    main {
+      width: min(960px, 100%);
+      margin: 0 auto;
+    }
+    h1 {
+      margin: 0 0 22px;
+      font-size: 28px;
+      font-weight: 600;
+    }
+    #output {
+      width: 100%;
+      min-height: 180px;
+      padding: 12px;
+      border: 1px solid #999;
+      border-radius: 0;
+      outline: none;
+      background: #fff;
+      color: #111;
+      font-family: "Ie", sans-serif;
+      font-size: 48px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-feature-settings: "mark" 1, "mkmk" 1;
+      caret-color: #111;
+    }
+    #output:focus { border-color: #333; }
+    #keyboard-layout {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin-top: 18px;
+    }
+    @media (max-width: 600px) {
+      body { padding: 18px 10px 28px; }
+      h1 { margin-bottom: 16px; font-size: 24px; }
+      #output { min-height: 140px; font-size: 38px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>ÎI̬</h1>
+    <div id="output" contenteditable="true" role="textbox" aria-label="인공문자 입력창" aria-multiline="true" spellcheck="false"></div>
+    <img id="keyboard-layout" src="./keyboard-layout.webp" alt="키보드 배열">
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
